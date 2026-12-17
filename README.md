@@ -28,3 +28,7 @@
 
 - 桌面 Chrome / Edge / Safari / Firefox 最新版
 - 手机端自适应，支持触摸拖动
+
+## 部署
+
+仓库里包含 `.github/workflows/pages.yml`，推送到 `main` 后会自动构建并发布到 GitHub Pages。
