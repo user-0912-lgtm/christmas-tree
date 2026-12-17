@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Christmas Tree v17.6 · Merry Christmas</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #03040a; }
+  canvas { display: block; position: fixed; inset: 0; width: 100vw; height: 100vh; }
+  #hud {
+    position: fixed; inset: auto auto 22px 50%; transform: translateX(-50%);
+    display: flex; gap: 10px; align-items: center;
+    font: 13px/1.4 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: rgba(255,255,255,.72); letter-spacing: .08em; user-select: none;
+    padding: 8px 16px; border-radius: 999px;
+    background: rgba(255,255,255,.05); backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,.09); z-index: 10;
+    white-space: nowrap;
+  }
+  #hud b { color: #ffd76a; font-weight: 600; }
+  #hud .dot { width: 4px; height: 4px; border-radius: 50%; background: rgba(255,255,255,.3); }
+  #title {
+    position: fixed; top: 26px; left: 50%; transform: translateX(-50%);
+    font: 600 12px/1 -apple-system, "Segoe UI", sans-serif;
+    letter-spacing: .42em; color: rgba(255,255,255,.42);
+    text-transform: uppercase; user-select: none; z-index: 10;
+  }
+  @media (max-width: 640px) {
+    #hud { font-size: 11px; padding: 7px 12px; gap: 7px; }
+    #title { font-size: 10px; letter-spacing: .3em; }
+  }
+</style>
+</head>
+<body>
+<div id="title">Christmas Tree</div>
+<div id="hud">
+  <span id="ver">v17.6</span><span class="dot"></span>
+  <span>拖动旋转</span><span class="dot"></span>
+  <span>点击切换 <b id="mode">螺旋粒子</b></span>
+</div>
+<canvas id="c"></canvas>
+
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const modeLabel = document.getElementById("mode");
+
+  let W = 0, H = 0, DPR = 1;
+  const TAU = Math.PI * 2;
+  const rand = (a, b) => a + Math.random() * (b - a);
+
+  /* ---------- 场景参数 ---------- */
+  const PALETTE = {
+    green:  [46, 204, 113],
+    deep:   [16, 122, 74],
+    red:    [255, 76, 76],
+    gold:   [255, 214, 90],
+    blue:   [110, 205, 255],
+    white:  [235, 245, 255]
+  };
+
+  const state = {
+    rotY: 0,
+    rotX: -0.12,
+    targetRotY: 0,
+    velocityY: 0,
+    dragging: false,
+    lastX: 0, lastY: 0,
+    mode: 0,
+    morph: 0,
+    time: 0,
+    bloom: 0
+  };
+
+  /* ---------- 尺寸 ---------- */
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+
+  /* ---------- 圣诞树粒子 ---------- */
+  const particles = [];
+  const STRANDS = 3;
+  const PER_STRAND = 1500;
+
+  function buildTree() {
+    particles.length = 0;
+    const treeH = Math.min(H * 0.52, 470);
+    const treeR = Math.min(W * 0.23, 178);
+    const baseY = Math.min(H * 0.7, H - treeH * 0.2);
+
+    for (let s = 0; s < STRANDS; s++) {
+      const offset = (s / STRANDS) * TAU;
+      for (let i = 0; i < PER_STRAND; i++) {
+        const t = i / PER_STRAND;
+        const y = -treeH * (1 - t) + (Math.random() - 0.5) * 6;
+        const radius = treeR * Math.pow(t, 0.92) * rand(0.86, 1.02);
+        const angle = offset + t * TAU * 5.2 + rand(-0.05, 0.05);
+
+        const isLight = Math.random() < 0.055;
+        let col = PALETTE.green;
+        if (isLight) {
+          const pool = [PALETTE.gold, PALETTE.red, PALETTE.blue, PALETTE.white];
+          col = pool[(Math.random() * pool.length) | 0];
+        } else if (Math.random() < 0.35) {
+          col = PALETTE.deep;
+        }
+
+        const rr = Math.pow(Math.random(), 0.55) * Math.min(W, H) * 0.46;
+        const th = Math.random() * TAU;
+        const ph = Math.acos(2 * Math.random() - 1);
+
+        particles.push({
+          bx: Math.cos(angle) * radius,
+          by: y,
+          bz: Math.sin(angle) * radius,
+          sx: rr * Math.sin(ph) * Math.cos(th),
+          sy: rr * Math.cos(ph) * 0.82,
+          sz: rr * Math.sin(ph) * Math.sin(th),
+          size: isLight ? rand(1.6, 3.0) : rand(0.7, 1.5),
+          color: col,
+          light: isLight,
+          phase: Math.random() * TAU,
+          speed: rand(0.6, 1.8),
+          drift: rand(0.4, 1.2)
+        });
+      }
+    }
+    treeGeom = { treeH, treeR, baseY };
+  }
+  let treeGeom = { treeH: 500, treeR: 200, baseY: 600 };
+
+  /* ---------- 雪花 & 星空 ---------- */
+  const snow = [];
+  function buildSnow() {
+    snow.length = 0;
+    const n = Math.round((W * H) / 14000);
+    for (let i = 0; i < n; i++) {
+      snow.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: rand(0.6, 2.2),
+        vy: rand(12, 46),
+        vx: rand(-9, 9),
+        a: rand(0.25, 0.8),
+        ph: Math.random() * TAU
+      });
+    }
+  }
+
+  const stars = [];
+  function buildStars() {
+    stars.length = 0;
+    const n = Math.round((W * H) / 4200);
+    for (let i = 0; i < n; i++) {
+      stars.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: rand(0.3, 1.1),
+        a: rand(0.15, 0.75),
+        sp: rand(0.8, 2.4),
+        ph: Math.random() * TAU
+      });
+    }
+  }
+
+  /* ---------- 3D 投影 ---------- */
+  const FOV = 760;
+  function project(x, y, z) {
+    const cY = Math.cos(state.rotY), sY = Math.sin(state.rotY);
+    let x1 = x * cY - z * sY;
+    let z1 = x * sY + z * cY;
+    const cX = Math.cos(state.rotX), sX = Math.sin(state.rotX);
+    const y1 = y * cX - z1 * sX;
+    const z2 = y * sX + z1 * cX;
+
+    const zc = z2 + FOV;
+    if (zc < 12) return null;
+    const k = FOV / zc;
+    const centerY = treeGeom.baseY;
+    return {
+      x: W / 2 + x1 * k,
+      y: centerY + y1 * k,
+      s: k,
+      z: zc
+    };
+  }
+
+  /* ---------- 绘制 ---------- */
+  let last = performance.now();
+
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    state.time += dt;
+
+    if (!state.dragging) {
+      state.velocityY *= 0.965;
+      state.rotY += state.velocityY * dt + dt * 0.16;
+    } else {
+      state.rotY += state.velocityY * dt;
+    }
+
+    const target = state.mode === 0 ? 0 : 1;
+    state.morph += (target - state.morph) * Math.min(1, dt * 2.6);
+
+    // 背景
+    const bg = ctx.createRadialGradient(W / 2, H * 0.46, 40, W / 2, H * 0.5, Math.max(W, H) * 0.78);
+    bg.addColorStop(0, "#0a1224");
+    bg.addColorStop(0.5, "#060a16");
+    bg.addColorStop(1, "#02030a");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // 星空
+    ctx.save();
+    for (const s of stars) {
+      const tw = 0.55 + 0.45 * Math.sin(state.time * s.sp + s.ph);
+      ctx.globalAlpha = s.a * tw;
+      ctx.fillStyle = "#dbe9ff";
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 底部光晕
+    const glowY = treeGeom.baseY + 20;
+    const glow = ctx.createRadialGradient(W / 2, glowY, 10, W / 2, glowY, Math.max(W, H) * 0.55);
+    glow.addColorStop(0, "rgba(30,170,120,0.18)");
+    glow.addColorStop(0.45, "rgba(20,90,110,0.06)");
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    /* --- 粒子 --- */
+    const pts = [];
+    const m = state.morph;
+    const swirl = state.time * 0.42;
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const bob = Math.sin(state.time * 1.1 + p.phase) * 2.2;
+      let tx = p.bx, ty = p.by + bob, tz = p.bz;
+
+      const cs = Math.cos(swirl * p.drift), ss = Math.sin(swirl * p.drift);
+      const nx = p.sx * cs - p.sz * ss;
+      const nz = p.sx * ss + p.sz * cs;
+      let fx = tx * (1 - m) + nx * m;
+      let fy = ty * (1 - m) + p.sy * m;
+      let fz = tz * (1 - m) + nz * m;
+
+      const q = project(fx, fy, fz);
+      if (!q) continue;
+      pts.push({ q, p });
+    }
+
+    pts.sort((a, b) => b.q.z - a.q.z);
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const { q, p } of pts) {
+      const depth = Math.max(0.25, Math.min(1.35, 1.5 - q.z / FOV));
+      const size = p.size * q.s * depth * 0.9;
+      if (!isFinite(size) || size < 0.15) continue;
+
+      const twinkle = p.light
+        ? 0.45 + 0.55 * Math.sin(state.time * p.speed * 3.2 + p.phase)
+        : 0.75 + 0.25 * Math.sin(state.time * p.speed + p.phase);
+
+      const [r, g, b] = p.color;
+      const alpha = Math.min(1, 0.62 * twinkle * depth * (p.light ? 1.25 : 1));
+
+      const g2 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, size * (p.light ? 6.5 : 2.6));
+      g2.addColorStop(0, `rgba(${r},${g},${b},${alpha})`);
+      g2.addColorStop(0.35, `rgba(${r},${g},${b},${alpha * 0.32})`);
+      g2.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = g2;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, size * (p.light ? 6.5 : 2.6), 0, TAU);
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(${Math.min(255, r + 60)},${Math.min(255, g + 60)},${Math.min(255, b + 60)},${Math.min(1, alpha + 0.25)})`;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, Math.max(0.4, size * 0.55), 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    /* --- 树顶星 --- */
+    if (state.morph < 0.6) {
+      const topY = -treeGeom.treeH + 6;
+      const q = project(0, topY, 0);
+      if (q) {
+        const pulse = 0.82 + 0.18 * Math.sin(state.time * 2.2);
+        const R = 26 * q.s * pulse;
+        const grad = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, R * 3);
+        grad.addColorStop(0, "rgba(255,246,205,0.95)");
+        grad.addColorStop(0.25, "rgba(255,214,90,0.55)");
+        grad.addColorStop(1, "rgba(255,190,60,0)");
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, R * 3, 0, TAU);
+        ctx.fill();
+
+        ctx.translate(q.x, q.y);
+        ctx.rotate(state.time * 0.5);
+        ctx.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const ang = -Math.PI / 2 + (k * Math.PI) / 5;
+          const rad = k % 2 === 0 ? R : R * 0.42;
+          const px = Math.cos(ang) * rad, py = Math.sin(ang) * rad;
+          k ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+        }
+        ctx.closePath();
+        const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+        sg.addColorStop(0, "rgba(255,252,232,1)");
+        sg.addColorStop(1, "rgba(255,198,70,0.9)");
+        ctx.fillStyle = sg;
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    /* --- 雪花 --- */
+    ctx.save();
+    for (const f of snow) {
+      f.y += f.vy * dt;
+      f.x += (f.vx + Math.sin(state.time * 0.8 + f.ph) * 12) * dt;
+      if (f.y > H + 4) { f.y = -6; f.x = Math.random() * W; }
+      if (f.x < -6) f.x = W + 6;
+      if (f.x > W + 6) f.x = -6;
+      ctx.globalAlpha = f.a * (0.55 + 0.45 * Math.sin(state.time * 1.6 + f.ph));
+      ctx.fillStyle = "#eaf3ff";
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    drawText();
+
+    if (!usingTimer) requestAnimationFrame(frame);
+  }
+
+  function drawText() {
+    const base = Math.min(W, H);
+    const fs = Math.max(26, Math.min(base * 0.072, 74));
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    const cx = W / 2;
+    const cy = treeGeom.baseY + fs * 1.5;
+
+    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, fs * 6);
+    glow.addColorStop(0, "rgba(120,220,255,0.10)");
+    glow.addColorStop(1, "rgba(120,220,255,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(cx - fs * 6, cy - fs * 4, fs * 12, fs * 8);
+
+    ctx.font = `600 ${fs}px "Segoe UI", "PingFang SC", -apple-system, sans-serif`;
+    ctx.shadowColor = "rgba(120,210,255,0.75)";
+    ctx.shadowBlur = 26;
+    const tg = ctx.createLinearGradient(cx - fs * 5, cy, cx + fs * 5, cy);
+    tg.addColorStop(0, "#9fe4ff");
+    tg.addColorStop(0.5, "#ffffff");
+    tg.addColorStop(1, "#ffd76a");
+    ctx.fillStyle = tg;
+    ctx.fillText("Merry Christmas", cx, cy);
+
+    ctx.shadowBlur = 0;
+    ctx.font = `400 ${Math.max(11, fs * 0.2)}px "Segoe UI", -apple-system, sans-serif`;
+    ctx.fillStyle = "rgba(210,228,255,0.55)";
+    ctx.letterSpacing = "6px";
+    ctx.fillText("2 0 2 6", cx, cy + fs * 0.92);
+    ctx.restore();
+  }
+
+  /* ---------- 交互 ---------- */
+  function pointerDown(x, y) {
+    state.dragging = true;
+    state.lastX = x; state.lastY = y;
+    state.velocityY = 0;
+  }
+  function pointerMove(x, y) {
+    if (!state.dragging) return;
+    const dx = x - state.lastX;
+    const dy = y - state.lastY;
+    state.lastX = x; state.lastY = y;
+    state.rotY += dx * 0.0062;
+    state.velocityY = dx * 0.42;
+    state.rotX = Math.max(-0.6, Math.min(0.45, state.rotX + dy * 0.0018));
+  }
+  function pointerUp() { state.dragging = false; }
+
+  canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); pointerDown(e.clientX, e.clientY); });
+  canvas.addEventListener("pointermove", e => pointerMove(e.clientX, e.clientY));
+  canvas.addEventListener("pointerup", pointerUp);
+  canvas.addEventListener("pointercancel", pointerUp);
+  canvas.addEventListener("pointerleave", pointerUp);
+
+  canvas.addEventListener("click", () => {
+    if (Math.abs(state.velocityY) > 2) return;
+    state.mode = state.mode === 0 ? 1 : 0;
+    modeLabel.textContent = state.mode === 0 ? "螺旋粒子" : "星云散开";
+  });
+
+  window.addEventListener("keydown", e => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      state.mode = state.mode === 0 ? 1 : 0;
+      modeLabel.textContent = state.mode === 0 ? "螺旋粒子" : "星云散开";
+    }
+  });
+
+  /* ---------- 启动 ---------- */
+  resize();
+  buildTree();
+  buildSnow();
+  buildStars();
+
+  let rt;
+  window.addEventListener("resize", () => {
+    clearTimeout(rt);
+    rt = setTimeout(() => { buildTree(); buildSnow(); buildStars(); }, 160);
+  });
+
+  let rafStarted = false;
+  let usingTimer = false;
+  requestAnimationFrame(t => { rafStarted = true; last = t; frame(t); });
+  setTimeout(() => {
+    if (rafStarted) return;
+    usingTimer = true;
+    last = performance.now();
+    setInterval(() => frame(performance.now()), 16);
+  }, 500);
+})();
+</script>
+</body>
+</html>
